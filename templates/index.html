@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShieldCheck — local security audit</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0e13'/%3E%3Cpath d='M16 6l9 4v6c0 5-4 9-9 10-5-1-9-5-9-10v-6z' fill='none' stroke='%2359d3e8' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='15' r='3.5' fill='%233ddc97'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0b0e13;
+    --panel: #11161d;
+    --panel-2: #141b24;
+    --line: #212b37;
+    --ink: #d8e2ee;
+    --dim: #8594a7;
+    --faint: #55627a;
+    --cyan: #59d3e8;
+    --pass: #3ddc97;
+    --warn: #ffb45c;
+    --fail: #ff6b6b;
+    --skip: #6d7a8c;
+  }
+  * { box-sizing: border-box; }
+  html { color-scheme: dark; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1100px 500px at 75% -10%, rgba(89, 211, 232, 0.07), transparent 60%),
+      var(--bg);
+    color: var(--ink);
+    font: 400 15px/1.55 "IBM Plex Sans", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .mono, code, .lamp-label, button, .chip, .tag, .meta, .note, .sev, .dial-label, .hero-title {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+  }
+
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 28px 24px 80px; }
+
+  header.topbar {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+    padding-bottom: 14px; border-bottom: 1px solid var(--line);
+  }
+  .brand { font: 600 14px "IBM Plex Mono", monospace; letter-spacing: 0.22em; color: var(--cyan); }
+  .brand .diamond { color: var(--faint); margin-right: 8px; }
+  .brand .dim { color: var(--faint); letter-spacing: 0.12em; }
+  .meta { font-size: 11px; color: var(--dim); letter-spacing: 0.06em; text-align: right; }
+  .meta b { color: var(--ink); font-weight: 500; }
+
+  .hero {
+    display: grid; grid-template-columns: 320px 1fr; gap: 48px;
+    align-items: center; padding: 44px 0 40px;
+  }
+  .dial-wrap { position: relative; width: 320px; }
+  .dial-wrap svg { display: block; width: 100%; height: auto; }
+  .dial-center {
+    position: absolute; left: 0; right: 0; top: 63%;
+    text-align: center; transform: translateY(-50%);
+  }
+  #score { display: block; font: 600 56px/1 "IBM Plex Mono", monospace; color: var(--ink); }
+  .dial-label { font-size: 11px; letter-spacing: 0.3em; color: var(--faint); text-transform: uppercase; }
+  #rating { color: var(--dim); }
+  #rating.is-cyan { color: var(--cyan); }
+  #rating.is-pass { color: var(--pass); }
+  #rating.is-warn { color: var(--warn); }
+  #rating.is-fail { color: var(--fail); }
+
+  .scan-sweep { animation: sweep 1.6s ease-in-out infinite; transform-box: view-box; transform-origin: 110px 100px; }
+  @keyframes sweep { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+  .hero-side h1 { margin: 0 0 8px; font: 600 30px/1.2 "IBM Plex Mono", monospace; letter-spacing: -0.01em; }
+  .lead { margin: 0 0 26px; color: var(--dim); max-width: 46ch; }
+
+  .lamps { display: flex; gap: 10px; margin-bottom: 28px; flex-wrap: wrap; }
+  .lamp {
+    display: flex; align-items: center; gap: 9px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 6px; padding: 9px 14px; min-width: 108px;
+  }
+  .lamp i { width: 9px; height: 9px; transform: rotate(45deg); background: var(--skip); border-radius: 1.5px; }
+  .lamp.pass i { background: var(--pass); box-shadow: 0 0 8px rgba(61, 220, 151, 0.55); }
+  .lamp.warn i { background: var(--warn); box-shadow: 0 0 8px rgba(255, 180, 92, 0.55); }
+  .lamp.fail i { background: var(--fail); box-shadow: 0 0 8px rgba(255, 107, 107, 0.6); }
+  .lamp.skip i { background: var(--skip); }
+  .lamp b { font: 500 16px "IBM Plex Mono", monospace; }
+  .lamp-label { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+
+  .actions { display: flex; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  button {
+    background: transparent; color: var(--cyan);
+    border: 1px solid rgba(89, 211, 232, 0.45);
+    border-radius: 6px; padding: 10px 18px;
+    font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase;
+    cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  button:hover { background: rgba(89, 211, 232, 0.1); }
+  button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button.ghost { color: var(--dim); border-color: var(--line); }
+  button.ghost:hover { color: var(--ink); border-color: var(--faint); background: var(--panel); }
+
+  .note { font-size: 12px; color: var(--faint); min-height: 18px; }
+  .note .cursor { color: var(--cyan); animation: blink 1s steps(1) infinite; }
+  .note.ok { color: var(--dim); }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+  .chip {
+    background: var(--panel); border: 1px solid var(--line); color: var(--dim);
+    border-radius: 999px; padding: 6px 14px; font-size: 11px; letter-spacing: 0.1em;
+    text-transform: uppercase; cursor: pointer; transition: border-color 0.15s, color 0.15s;
+  }
+  .chip:hover { color: var(--ink); border-color: var(--faint); }
+  .chip.active { color: var(--cyan); border-color: rgba(89, 211, 232, 0.55); }
+  .chip .n { color: var(--faint); }
+
+  .findings { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+  .findings-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 14px 20px; border-bottom: 1px solid var(--line);
+  }
+  .findings-head .mono { font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--faint); }
+  .findings-head .count { font-size: 11px; color: var(--dim); }
+
+  .log { margin: 0; padding: 0; list-style: none; }
+  .row {
+    display: grid; grid-template-columns: 20px 1fr auto; gap: 14px; align-items: start;
+    padding: 16px 20px; border-top: 1px solid var(--line);
+    animation: rise 0.35s ease both;
+  }
+  .row:first-child { border-top: none; }
+  @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
+  .row .led { width: 10px; height: 10px; transform: rotate(45deg); border-radius: 2px; margin-top: 6px; }
+  .row.pass .led { background: var(--pass); }
+  .row.warn .led { background: var(--warn); }
+  .row.fail .led { background: var(--fail); }
+  .row.skip .led { background: var(--skip); }
+  .row-title { font-weight: 600; font-size: 15px; }
+  .row-detail { color: var(--dim); font-size: 13.5px; margin-top: 3px; max-width: 72ch; }
+  .row-badges { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .tag { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
+  .sev {
+    font-size: 9.5px; letter-spacing: 0.14em; padding: 2px 8px; border-radius: 3px;
+    border: 1px solid;
+  }
+  .sev.critical { color: var(--fail); border-color: rgba(255, 107, 107, 0.5); }
+  .sev.high { color: var(--warn); border-color: rgba(255, 180, 92, 0.45); }
+
+  #empty { padding: 34px 20px; text-align: center; color: var(--faint); font-size: 13px; }
+
+  .foot { margin-top: 22px; display: flex; justify-content: space-between; gap: 16px; color: var(--faint); font-size: 11.5px; flex-wrap: wrap; }
+  .foot code { color: var(--dim); }
+
+  @media (max-width: 760px) {
+    .hero { grid-template-columns: 1fr; gap: 20px; padding-top: 28px; }
+    .dial-wrap { margin: 0 auto; }
+    .meta { display: none; }
+    .row { grid-template-columns: 16px 1fr; }
+    .row-badges { flex-direction: row; grid-column: 2; justify-content: flex-start; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scan-sweep, .note .cursor { animation: none; }
+    .row { animation: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="topbar">
+    <div class="brand"><span class="diamond">&#9670;</span>SHIELDCHECK<span class="dim"> / local security audit</span></div>
+    <div class="meta" id="meta">scanning&#8230;</div>
+  </header>
+
+  <section class="hero">
+    <div class="dial-wrap">
+      <svg id="dial" viewBox="0 0 220 150" role="img" aria-label="Overall security score"></svg>
+      <div class="dial-center">
+        <span id="score">&#8212;</span>
+        <span class="dial-label" id="rating">scanning</span>
+      </div>
+    </div>
+    <div class="hero-side">
+      <h1>Is this machine safe?</h1>
+      <p class="lead">A read-only sweep of this computer's hardening, updates, network exposure,
+      accounts, and running processes. Each check is local, safe, and explained.</p>
+      <div class="lamps">
+        <div class="lamp pass"><i></i><div><b id="c-pass">0</b><div class="lamp-label">Pass</div></div></div>
+        <div class="lamp warn"><i></i><div><b id="c-warn">0</b><div class="lamp-label">Warn</div></div></div>
+        <div class="lamp fail"><i></i><div><b id="c-fail">0</b><div class="lamp-label">Fail</div></div></div>
+        <div class="lamp skip"><i></i><div><b id="c-skip">0</b><div class="lamp-label">Skipped</div></div></div>
+      </div>
+      <div class="actions">
+        <button id="rerun">Re-run scan</button>
+        <button id="export" disabled>Download PDF report</button>
+        <button id="export-json" class="ghost" disabled>JSON</button>
+      </div>
+      <p class="note" id="note">Running checks<span class="cursor">&#9612;</span></p>
+    </div>
+  </section>
+
+  <nav class="filters" id="filters" aria-label="Filter findings"></nav>
+
+  <section class="findings" aria-label="Scan findings">
+    <div class="findings-head">
+      <span class="mono">Findings log</span>
+      <span class="count" id="count"></span>
+    </div>
+    <ol class="log" id="list"></ol>
+    <div id="empty" hidden>No findings in this category.</div>
+  </section>
+
+  <footer class="foot">
+    <span>All checks run locally on 127.0.0.1 &#183; nothing is installed, modified, or sent anywhere.</span>
+    <span id="ts"></span>
+  </footer>
+
+</div>
+
+<script>
+"use strict";
+
+const state = { report: null, filter: "All" };
+const CATEGORIES = ["All", "System", "Updates", "Network", "Accounts", "Processes"];
+const COLORS = {
+  cyan: "#59d3e8", pass: "#3ddc97", warn: "#ffb45c", fail: "#ff6b6b",
+  line: "#212b37", faint: "#55627a",
+};
+const DIAL = {
+  cx: 110, cy: 100, r: 90,
+  start: (210 * Math.PI) / 180,
+  sweep: (240 * Math.PI) / 180,
+};
+const arcLen = DIAL.r * DIAL.sweep;
+
+function polar(frac, radius) {
+  const a = DIAL.start - DIAL.sweep * frac;
+  const rr = radius === undefined ? DIAL.r : radius;
+  return [DIAL.cx + rr * Math.cos(a), DIAL.cy - rr * Math.sin(a)];
+}
+
+function arcPath(segments = 96) {
+  const pts = [];
+  for (let i = 0; i <= segments; i++) {
+    const [x, y] = polar(i / segments);
+    pts.push((i ? "L" : "M") + x.toFixed(2) + " " + y.toFixed(2));
+  }
+  return pts.join(" ");
+}
+
+function buildDial() {
+  const svg = document.getElementById("dial");
+  const ns = "http://www.w3.org/2000/svg";
+
+  for (let i = 0; i <= 12; i++) {
+    const frac = i / 12;
+    const a = DIAL.start - DIAL.sweep * frac;
+    const major = i % 3 === 0;
+    const len = major ? 7 : 4;
+    const [x1, y1] = polar(frac);
+    const [x2, y2] = polar(frac, DIAL.r + len);
+    const tick = document.createElementNS(ns, "line");
+    tick.setAttribute("x1", x1); tick.setAttribute("y1", y1);
+    tick.setAttribute("x2", x2); tick.setAttribute("y2", y2);
+    tick.setAttribute("stroke", major ? COLORS.faint : COLORS.line);
+    tick.setAttribute("stroke-width", major ? 1.6 : 1);
+    svg.appendChild(tick);
+  }
+
+  const bgArc = document.createElementNS(ns, "path");
+  bgArc.setAttribute("d", arcPath());
+  bgArc.setAttribute("fill", "none");
+  bgArc.setAttribute("stroke", COLORS.line);
+  bgArc.setAttribute("stroke-width", 9);
+  svg.appendChild(bgArc);
+
+  const prog = document.createElementNS(ns, "path");
+  prog.setAttribute("d", arcPath());
+  prog.setAttribute("fill", "none");
+  prog.setAttribute("stroke", COLORS.cyan);
+  prog.setAttribute("stroke-width", 9);
+  prog.setAttribute("stroke-linecap", "round");
+  prog.setAttribute("stroke-linejoin", "round");
+  prog.style.strokeDasharray = `${arcLen} ${arcLen}`;
+  prog.style.strokeDashoffset = arcLen;
+  prog.id = "prog";
+  svg.appendChild(prog);
+
+  const sweep = document.createElementNS(ns, "g");
+  sweep.setAttribute("class", "scan-sweep");
+  const line = document.createElementNS(ns, "line");
+  line.setAttribute("x1", DIAL.cx); line.setAttribute("y1", DIAL.cy);
+  line.setAttribute("x2", DIAL.cx); line.setAttribute("y2", 10);
+  line.setAttribute("stroke", COLORS.cyan);
+  line.setAttribute("stroke-width", 1);
+  line.setAttribute("opacity", "0.5");
+  const dot = document.createElementNS(ns, "circle");
+  dot.setAttribute("cx", DIAL.cx); dot.setAttribute("cy", 10);
+  dot.setAttribute("r", 3);
+  dot.setAttribute("fill", COLORS.cyan);
+  sweep.appendChild(line);
+  sweep.appendChild(dot);
+  svg.appendChild(sweep);
+  window._prog = prog;
+}
+
+function scoreColor(score) {
+  if (score >= 90) return COLORS.cyan;
+  if (score >= 75) return COLORS.pass;
+  if (score >= 60) return COLORS.warn;
+  return COLORS.fail;
+}
+
+function setScore(score) {
+  const frac = Math.max(0, Math.min(1, score / 100));
+  const off = arcLen * (1 - frac);
+  const el = window._prog;
+  if (!el) return;
+  el.setAttribute("stroke", scoreColor(score));
+  el.style.filter = "drop-shadow(0 0 6px " + scoreColor(score) + ")";
+  el.style.transition = "stroke-dashoffset 0.9s cubic-bezier(0.22, 1, 0.36, 1)";
+  requestAnimationFrame(() => { el.style.strokeDashoffset = off; });
+  const rating = document.getElementById("rating");
+  rating.textContent = state.report ? state.report.rating : "scanning";
+  rating.className = "dial-label " +
+    (score >= 90 ? "is-cyan" : score >= 75 ? "is-pass" : score >= 60 ? "is-warn" : "is-fail");
+}
+
+function renderFilters() {
+  const nav = document.getElementById("filters");
+  nav.innerHTML = "";
+  for (const cat of CATEGORIES) {
+    const chip = document.createElement("button");
+    chip.className = "chip" + (cat === state.filter ? " active" : "");
+    chip.textContent = cat;
+    if (cat !== "All" && state.report) {
+      const c = state.report.by_category[cat];
+      const n = c ? c.fail + c.warn : 0;
+      chip.appendChild(document.createTextNode(" "));
+      const span = document.createElement("span");
+      span.className = "n";
+      span.textContent = n;
+      chip.appendChild(span);
+    }
+    chip.addEventListener("click", () => {
+      state.filter = cat;
+      renderFilters();
+      renderList();
+    });
+    nav.appendChild(chip);
+  }
+}
+
+function renderList() {
+  const list = document.getElementById("list");
+  const empty = document.getElementById("empty");
+  const count = document.getElementById("count");
+  list.innerHTML = "";
+  const items = state.report.findings.filter(
+    (f) => state.filter === "All" || f.category === state.filter
+  );
+  count.textContent = state.filter === "All"
+    ? state.report.findings.length + " checks"
+    : items.length + " in " + state.filter;
+  empty.hidden = items.length > 0;
+
+  items.forEach((f, i) => {
+    const li = document.createElement("li");
+    li.className = "row " + f.status;
+    li.style.animationDelay = Math.min(i * 0.03, 0.4) + "s";
+
+    const led = document.createElement("span");
+    led.className = "led";
+    led.setAttribute("aria-hidden", "true");
+    li.appendChild(led);
+
+    const main = document.createElement("div");
+    const title = document.createElement("div");
+    title.className = "row-title";
+    title.textContent = f.title;
+    main.appendChild(title);
+    if (f.detail) {
+      const detail = document.createElement("div");
+      detail.className = "row-detail";
+      detail.textContent = f.detail;
+      main.appendChild(detail);
+    }
+    li.appendChild(main);
+
+    const badges = document.createElement("div");
+    badges.className = "row-badges";
+    if (f.severity === "critical" || f.severity === "high") {
+      const sev = document.createElement("span");
+      sev.className = "sev " + f.severity;
+      sev.textContent = f.severity.toUpperCase();
+      badges.appendChild(sev);
+    }
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    tag.textContent = f.category;
+    badges.appendChild(tag);
+    li.appendChild(badges);
+
+    list.appendChild(li);
+  });
+}
+
+function render() {
+  const r = state.report;
+  document.getElementById("score").textContent = r.score;
+  setScore(r.score);
+  for (const s of ["pass", "warn", "fail", "skip"]) {
+    document.getElementById("c-" + s).textContent = r.summary[s];
+  }
+  const m = r.platform;
+  document.getElementById("meta").innerHTML =
+    "<b>" + m.hostname + "</b> &nbsp;&#183;&nbsp; " + m.system + " " + m.release +
+    " &nbsp;&#183;&nbsp; " + m.machine + " &nbsp;&#183;&nbsp; Python " + m.python;
+  document.getElementById("ts").textContent =
+    "scanned " + new Date(r.generated_at).toLocaleString() +
+    " \u00b7 " + r.elapsed_seconds + "s";
+  const note = document.getElementById("note");
+  note.classList.add("ok");
+  note.textContent = "Scan complete. Read-only \u2014 nothing left this machine.";
+  document.getElementById("export").disabled = false;
+  document.getElementById("export-json").disabled = false;
+  renderFilters();
+  renderList();
+}
+
+function setScanning() {
+  const note = document.getElementById("note");
+  note.classList.remove("ok");
+  note.innerHTML = "";
+  note.appendChild(document.createTextNode("Running checks: firewall, encryption, updates, ports, accounts, processes"));
+  note.appendChild(Object.assign(document.createElement("span"), { className: "cursor", textContent: "\u25A3" }));
+  document.getElementById("score").textContent = "\u2014";
+  document.getElementById("rating").className = "dial-label";
+  document.getElementById("rating").textContent = "scanning";
+  document.getElementById("export").disabled = true;
+  document.getElementById("export-json").disabled = true;
+  for (const s of ["pass", "warn", "fail", "skip"]) {
+    document.getElementById("c-" + s).textContent = "0";
+  }
+  document.getElementById("meta").textContent = "scanning\u2026";
+  document.getElementById("list").innerHTML = "";
+  document.getElementById("empty").hidden = true;
+  document.getElementById("count").textContent = "";
+  if (window._prog) window._prog.style.strokeDashoffset = arcLen;
+}
+
+async function scan() {
+  setScanning();
+  try {
+    const res = await fetch("/api/audit");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    state.report = await res.json();
+    render();
+  } catch (err) {
+    const note = document.getElementById("note");
+    note.classList.remove("ok");
+    note.textContent = "Scan failed (" + err.message + "). Check the terminal running the app.";
+  }
+}
+
+document.getElementById("rerun").addEventListener("click", scan);
+document.getElementById("export").addEventListener("click", async () => {
+  if (!state.report) return;
+  const btn = document.getElementById("export");
+  btn.disabled = true;
+  btn.textContent = "Generating\u2026";
+  try {
+    const res = await fetch("/api/report.pdf", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(state.report),
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "shieldcheck-report-" + new Date().toISOString().slice(0, 10) + ".pdf";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (err) {
+    alert("PDF export failed: " + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Download PDF report";
+  }
+});
+document.getElementById("export-json").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify(state.report, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "shieldcheck-report-" + new Date().toISOString().slice(0, 10) + ".json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+buildDial();
+scan();
+</script>
+</body>
+</html>

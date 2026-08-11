@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Runtime artifacts
+*.log
+server.log
+
+# Playwright debugging output
+.playwright-mcp/
+
+# macOS
+.DS_Store
